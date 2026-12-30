@@ -1,4 +1,5 @@
 const prisma = require('../lib/prisma');
+const { USER_SUMMARY } = require('../lib/users');
 
 async function shiftsRoutes(fastify) {
   // GET /api/shifts
@@ -83,7 +84,7 @@ async function shiftsRoutes(fastify) {
         notes: notes || '',
         organizationId
       },
-      include: { user: true }
+      include: { user: { select: USER_SUMMARY } }
     });
 
     if (global.io) {

@@ -4,6 +4,7 @@ require('dns').setDefaultResultOrder('verbatim');
 require('dotenv').config();
 const { PrismaClient } = require('@prisma/client');
 const bcrypt = require('bcryptjs');
+const crypto = require('crypto');
 
 const prisma = new PrismaClient();
 
@@ -271,7 +272,12 @@ async function main() {
   console.log(`Seeded ${Object.keys(deptMap).length} departments.`);
 
   // 3. Seed Employees
-  const defaultPasswordHash = await bcrypt.hash('Micah123', 10);
+  // Only applies to accounts this run creates; existing passwords are left alone.
+  const defaultPassword = process.env.SEED_DEFAULT_PASSWORD || crypto.randomBytes(12).toString('base64url');
+  if (!process.env.SEED_DEFAULT_PASSWORD) {
+    console.log(`SEED_DEFAULT_PASSWORD is not set. Password for newly created accounts: ${defaultPassword}`);
+  }
+  const defaultPasswordHash = await bcrypt.hash(defaultPassword, 10);
   const userMap = {};
 
   for (const emp of EMPLOYEES) {

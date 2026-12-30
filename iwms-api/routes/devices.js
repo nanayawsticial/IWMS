@@ -229,6 +229,11 @@ async function devicesRoutes(fastify) {
     } catch {
       return reply.code(401).send({ error: 'Unauthorized', message: 'Provide a user token or X-Device-Key' });
     }
+
+    // Events record attendance for any employee code, so only admins may push them by hand
+    if (!['super_admin', 'admin'].includes(request.user.role)) {
+      return reply.code(403).send({ error: 'Insufficient permissions' });
+    }
   }
 
   // ── GET /api/devices ──────────────────────────────────────────
@@ -420,6 +425,9 @@ async function devicesRoutes(fastify) {
   // ── POST /api/devices/:id/ping ────────────────────────────────
   // Connectivity test (simulated or active TCP)
   fastify.post('/:id/ping', { onRequest: [fastify.authenticate] }, async (request, reply) => {
+    if (!['super_admin', 'admin'].includes(request.user.role)) {
+      return reply.code(403).send({ error: 'Insufficient permissions' });
+    }
     const { organizationId } = request.user;
     const { id } = request.params;
     const device = await prisma.biometricDevice.findFirst({ where: { id, organizationId } });
@@ -639,6 +647,9 @@ async function devicesRoutes(fastify) {
   // ── POST /api/devices/:id/sync ────────────────────────────────
   // Pulls events (either simulated or fetches unprocessed logs) and processes them into AttendanceRecords
   fastify.post('/:id/sync', { onRequest: [fastify.authenticate] }, async (request, reply) => {
+    if (!['super_admin', 'admin'].includes(request.user.role)) {
+      return reply.code(403).send({ error: 'Insufficient permissions' });
+    }
     const { organizationId } = request.user;
     const { id } = request.params;
     const device = await prisma.biometricDevice.findFirst({ where: { id, organizationId } });

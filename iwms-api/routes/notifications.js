@@ -76,7 +76,7 @@ async function notificationsRoutes(fastify) {
   });
 
   // POST /api/notifications/broadcast
-  // Broadcast a custom event to all connected Socket.io clients
+  // Broadcast a custom event to the sender's organization
   fastify.post('/broadcast', { onRequest: [fastify.authenticate] }, async (request, reply) => {
     const { role, organizationId } = request.user;
     if (!['super_admin', 'admin'].includes(role)) {
@@ -89,11 +89,8 @@ async function notificationsRoutes(fastify) {
     const io = global.io;
     if (io) {
       const payload = { ...data, timestamp: new Date().toISOString(), sentBy: request.user.email };
-      if (role === 'super_admin') {
-        io.emit(event, payload);
-      } else {
-        io.to(`org:${organizationId}`).emit(event, payload);
-      }
+      // super_admin owns one organization, not the platform, so never emit globally
+      io.to(`org:${organizationId}`).emit(event, payload);
       return reply.send({ message: `Event "${event}" broadcast to clients` });
     }
     return reply.code(500).send({ error: 'Socket.io not initialized' });

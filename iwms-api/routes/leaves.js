@@ -1,4 +1,5 @@
 const prisma = require('../lib/prisma');
+const { USER_SUMMARY } = require('../lib/users');
 
 async function leavesRoutes(fastify) {
   // GET /api/leaves
@@ -85,7 +86,7 @@ async function leavesRoutes(fastify) {
         status: 'pending',
         organizationId
       },
-      include: { user: true }
+      include: { user: { select: USER_SUMMARY } }
     });
 
     if (global.io) {
@@ -117,7 +118,7 @@ async function leavesRoutes(fastify) {
 
     const leave = await prisma.leaveRequest.findFirst({
       where: { id, organizationId },
-      include: { user: true }
+      include: { user: { select: USER_SUMMARY } }
     });
 
     if (!leave) {
@@ -143,7 +144,7 @@ async function leavesRoutes(fastify) {
         status,
         managerNotes: managerNotes !== undefined ? managerNotes : leave.managerNotes
       },
-      include: { user: true }
+      include: { user: { select: USER_SUMMARY } }
     });
 
     if (status === 'approved') {

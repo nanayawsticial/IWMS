@@ -1,4 +1,5 @@
 const prisma = require('../lib/prisma');
+const { USER_SUMMARY } = require('../lib/users');
 
 async function overtimeRoutes(fastify) {
   // GET /api/overtime
@@ -41,11 +42,19 @@ async function overtimeRoutes(fastify) {
 
   // POST /api/overtime
   fastify.post('/', { onRequest: [fastify.authenticate] }, async (request, reply) => {
-    const { organizationId } = request.user;
+    const { role, sub, organizationId } = request.user;
     const { userId, date, regularHours, overtimeHours, reason } = request.body || {};
 
     if (!userId || !date || regularHours === undefined || overtimeHours === undefined) {
       return reply.code(400).send({ error: 'userId, date, regularHours, and overtimeHours are required' });
+    }
+
+    if (userId !== sub) {
+      if (!['super_admin', 'admin', 'hr_manager', 'manager'].includes(role)) {
+        return reply.code(403).send({ error: 'You can only request overtime for yourself' });
+      }
+      const target = await prisma.user.findFirst({ where: { id: userId, organizationId }, select: { id: true } });
+      if (!target) return reply.code(404).send({ error: 'User not found' });
     }
 
     const existing = await prisma.overtimeRequest.findFirst({
@@ -66,7 +75,7 @@ async function overtimeRoutes(fastify) {
         status: 'pending',
         organizationId
       },
-      include: { user: true }
+      include: { user: { select: USER_SUMMARY } }
     });
 
     if (global.io) {
@@ -99,7 +108,7 @@ async function overtimeRoutes(fastify) {
 
     const otRequest = await prisma.overtimeRequest.findFirst({
       where: { id, organizationId },
-      include: { user: true }
+      include: { user: { select: USER_SUMMARY } }
     });
 
     if (!otRequest) {
@@ -113,7 +122,7 @@ async function overtimeRoutes(fastify) {
         reviewedBy: email,
         reviewNotes: reviewNotes || null
       },
-      include: { user: true }
+      include: { user: { select: USER_SUMMARY } }
     });
 
     if (global.io) {

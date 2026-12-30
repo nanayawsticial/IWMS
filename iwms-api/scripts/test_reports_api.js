@@ -5,6 +5,11 @@ const { PrismaClient } = require('@prisma/client');
 const prisma = new PrismaClient();
 const API_URL = 'http://localhost:3001';
 
+if (!process.env.IWMS_TEST_PASSWORD) {
+  console.error('Set IWMS_TEST_PASSWORD to the password of owner@company.com.');
+  process.exit(1);
+}
+
 async function runTest() {
   try {
     console.log('0. Cleaning up old test report from database...');
@@ -28,7 +33,7 @@ async function runTest() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         email: 'owner@company.com',
-        password: 'Micah123'
+        password: process.env.IWMS_TEST_PASSWORD
       })
     });
     

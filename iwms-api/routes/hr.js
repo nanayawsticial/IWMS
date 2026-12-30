@@ -34,6 +34,15 @@ async function hrRoutes(fastify) {
     return false;
   };
 
+  // Profiles are looked up by userId alone, so confirm the employee is in the caller's organization
+  const verifyEmployeeInOrg = async (request, reply) => {
+    const employee = await prisma.user.findFirst({
+      where: { id: request.params.id, organizationId: request.user.organizationId },
+      select: { id: true }
+    });
+    if (!employee) return reply.code(404).send({ error: 'Employee not found' });
+  };
+
   // GET /api/hr/dashboard
   fastify.get('/dashboard', { onRequest: [fastify.authenticate, verifyHrAccess] }, async (request, reply) => {
     const { organizationId } = request.user;
@@ -296,7 +305,7 @@ async function hrRoutes(fastify) {
   });
 
   // PATCH /api/hr/employees/:id/profile
-  fastify.patch('/employees/:id/profile', { onRequest: [fastify.authenticate, verifyHrAccess] }, async (request, reply) => {
+  fastify.patch('/employees/:id/profile', { onRequest: [fastify.authenticate, verifyHrAccess, verifyEmployeeInOrg] }, async (request, reply) => {
     const { organizationId } = request.user;
     const { id } = request.params;
     const {
@@ -353,7 +362,7 @@ async function hrRoutes(fastify) {
   });
 
   // POST /api/hr/employees/:id/onboard
-  fastify.post('/employees/:id/onboard', { onRequest: [fastify.authenticate, verifyHrAccess] }, async (request, reply) => {
+  fastify.post('/employees/:id/onboard', { onRequest: [fastify.authenticate, verifyHrAccess, verifyEmployeeInOrg] }, async (request, reply) => {
     const { id } = request.params;
     const profile = await prisma.employeeProfile.update({
       where: { userId: id },
@@ -363,7 +372,7 @@ async function hrRoutes(fastify) {
   });
 
   // POST /api/hr/employees/:id/offboard
-  fastify.post('/employees/:id/offboard', { onRequest: [fastify.authenticate, verifyHrAccess] }, async (request, reply) => {
+  fastify.post('/employees/:id/offboard', { onRequest: [fastify.authenticate, verifyHrAccess, verifyEmployeeInOrg] }, async (request, reply) => {
     const { id } = request.params;
     const profile = await prisma.employeeProfile.update({
       where: { userId: id },

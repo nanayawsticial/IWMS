@@ -1,7 +1,9 @@
 const bcrypt = require('bcryptjs');
-const { getSecret } = require('../lib/runtime');
 const prisma = require('../lib/prisma');
-const refreshSecret = () => getSecret('JWT_REFRESH_SECRET', 'refresh-secret');
+const { toSafeUser } = require('../lib/users');
+const {
+  signAccessToken, signRefreshToken, signMfaToken, verifyRefreshToken, verifyMfaToken,
+} = require('../lib/tokens');
 
 // Role permission map (mirrors frontend auth-context.tsx)
 const ROLE_PERMISSIONS = {
@@ -82,18 +84,8 @@ async function authRoutes(fastify) {
       });
 
       // 4. Generate JWT tokens for the newly signed up user
-      const payload = {
-        sub: result.user.id,
-        email: result.user.email,
-        role: result.user.role,
-        organizationId: result.user.organizationId,
-      };
-
-      const accessToken = fastify.jwt.sign(payload, { expiresIn: '15m' });
-      const refreshToken = fastify.jwt.sign(
-        { sub: result.user.id, type: 'refresh' },
-        { expiresIn: '7d', secret: refreshSecret() }
-      );
+      const accessToken = signAccessToken(fastify.jwt, result.user);
+      const refreshToken = signRefreshToken(fastify.jwt, result.user.id);
 
       // Store refresh token
       await prisma.session.create({
@@ -104,7 +96,7 @@ async function authRoutes(fastify) {
         },
       });
 
-      const { passwordHash, mfaSecret, ...safeUser } = result.user;
+      const safeUser = toSafeUser(result.user);
       return reply.code(201).send({
         accessToken,
         refreshToken,
@@ -167,18 +159,8 @@ async function authRoutes(fastify) {
       });
 
       // Generate JWT tokens
-      const payload = {
-        sub: user.id,
-        email: user.email,
-        role: user.role,
-        organizationId: user.organizationId,
-      };
-
-      const accessToken = fastify.jwt.sign(payload, { expiresIn: '15m' });
-      const refreshToken = fastify.jwt.sign(
-        { sub: user.id, type: 'refresh' },
-        { expiresIn: '7d', secret: refreshSecret() }
-      );
+      const accessToken = signAccessToken(fastify.jwt, user);
+      const refreshToken = signRefreshToken(fastify.jwt, user.id);
 
       // Store refresh token
       await prisma.session.create({
@@ -189,7 +171,7 @@ async function authRoutes(fastify) {
         },
       });
 
-      const { passwordHash: _, mfaSecret, ...safeUser } = user;
+      const safeUser = toSafeUser(user);
       return reply.code(201).send({
         accessToken,
         refreshToken,
@@ -232,25 +214,12 @@ async function authRoutes(fastify) {
     }
 
     if (user.mfaEnabled) {
-      const tempToken = fastify.jwt.sign(
-        { sub: user.id, email: user.email, temp: true },
-        { expiresIn: '5m' }
-      );
+      const tempToken = signMfaToken(fastify.jwt, user.id);
       return reply.send({ mfaRequired: true, tempToken });
     }
 
-    const payload = {
-      sub: user.id,
-      email: user.email,
-      role: user.role,
-      organizationId: user.organizationId,
-    };
-
-    const accessToken = fastify.jwt.sign(payload, { expiresIn: '15m' });
-    const refreshToken = fastify.jwt.sign(
-      { sub: user.id, type: 'refresh' },
-      { expiresIn: '7d', secret: refreshSecret() }
-    );
+    const accessToken = signAccessToken(fastify.jwt, user);
+    const refreshToken = signRefreshToken(fastify.jwt, user.id);
 
     // Store refresh token in DB
     await prisma.session.create({
@@ -261,7 +230,7 @@ async function authRoutes(fastify) {
       },
     });
 
-    const { passwordHash, mfaSecret, ...safeUser } = user;
+    const safeUser = toSafeUser(user);
     return reply.send({
       accessToken,
       refreshToken,
@@ -283,13 +252,9 @@ async function authRoutes(fastify) {
 
     let decoded;
     try {
-      decoded = fastify.jwt.verify(tempToken);
+      decoded = verifyMfaToken(fastify.jwt, tempToken);
     } catch {
       return reply.code(401).send({ error: 'Invalid or expired temporary session' });
-    }
-
-    if (!decoded.temp) {
-      return reply.code(401).send({ error: 'Invalid session type' });
     }
 
     const user = await prisma.user.findUnique({
@@ -321,18 +286,8 @@ async function authRoutes(fastify) {
       return reply.code(401).send({ error: 'Invalid verification code' });
     }
 
-    const payload = {
-      sub: user.id,
-      email: user.email,
-      role: user.role,
-      organizationId: user.organizationId,
-    };
-
-    const accessToken = fastify.jwt.sign(payload, { expiresIn: '15m' });
-    const refreshToken = fastify.jwt.sign(
-      { sub: user.id, type: 'refresh' },
-      { expiresIn: '7d', secret: refreshSecret() }
-    );
+    const accessToken = signAccessToken(fastify.jwt, user);
+    const refreshToken = signRefreshToken(fastify.jwt, user.id);
 
     await prisma.session.create({
       data: {
@@ -342,7 +297,7 @@ async function authRoutes(fastify) {
       },
     });
 
-    const { passwordHash: _, mfaSecret: __, ...safeUser } = user;
+    const safeUser = toSafeUser(user);
     return reply.send({
       accessToken,
       refreshToken,
@@ -363,25 +318,21 @@ async function authRoutes(fastify) {
 
     let decoded;
     try {
-      decoded = fastify.jwt.verify(refreshToken, {
-        secret: refreshSecret(),
-      });
+      decoded = verifyRefreshToken(fastify.jwt, refreshToken);
     } catch {
       return reply.code(401).send({ error: 'Invalid refresh token' });
     }
 
     const session = await prisma.session.findUnique({ where: { refreshToken } });
-    if (!session || session.expiresAt < new Date()) {
+    if (!session || session.userId !== decoded.sub || session.expiresAt < new Date()) {
       return reply.code(401).send({ error: 'Session expired' });
     }
 
     const user = await prisma.user.findUnique({ where: { id: decoded.sub } });
     if (!user) return reply.code(401).send({ error: 'User not found' });
+    if (user.status !== 'active') return reply.code(401).send({ error: 'Account is inactive' });
 
-    const accessToken = fastify.jwt.sign(
-      { sub: user.id, email: user.email, role: user.role, organizationId: user.organizationId },
-      { expiresIn: '15m' }
-    );
+    const accessToken = signAccessToken(fastify.jwt, user);
 
     return reply.send({ accessToken });
   });
@@ -402,7 +353,7 @@ async function authRoutes(fastify) {
       include: { department: true, organization: true },
     });
     if (!user) return reply.code(404).send({ error: 'User not found' });
-    const { passwordHash, ...safeUser } = user;
+    const safeUser = toSafeUser(user);
     return reply.send({
       ...safeUser,
       department: user.department?.name || '',

@@ -273,7 +273,7 @@ export default function ManagementDashboardPage() {
           icon={Clock}
           iconBg="var(--green-soft)"
           iconColor="var(--green)"
-          subValue={`${dashboardData.attendance.present + dashboardData.attendance.late} present`}
+          subValue={`${dashboardData.attendance.presentToday ?? '—'} present`}
           subLabel="today"
           subColor="var(--green)"
           linkLabel="View logs"

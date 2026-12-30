@@ -1,7 +1,7 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useCallback } from 'react';
-import { authApi, setTokens, clearTokens, getAccessToken } from '@/lib/api';
+import { authApi, setTokens, clearTokens, getAccessToken, isSessionRejected } from '@/lib/api';
 
 export type Role = 'super_admin' | 'admin' | 'hr_manager' | 'manager' | 'team_lead' | 'employee';
 
@@ -38,6 +38,14 @@ interface AuthContextType {
 
 const AuthContext = createContext<AuthContextType | null>(null);
 
+function getSavedUser(): User | null {
+  try {
+    return JSON.parse(localStorage.getItem('iwms_user') || 'null');
+  } catch {
+    return null;
+  }
+}
+
 export function AuthProvider({ children }: { children: React.ReactNode }) {
   const [user, setUser] = useState<User | null>(null);
   const [isLoading, setIsLoading] = useState(true);
@@ -51,8 +59,14 @@ export function AuthProvider({ children }: { children: React.ReactNode }) {
         const userData = await authApi.me();
         setUser(userData);
         localStorage.setItem('iwms_user', JSON.stringify(userData));
-      } catch {
-        clearTokens();
+      } catch (err) {
+        if (isSessionRejected(err)) {
+          clearTokens();
+        } else {
+          // Could not check right now, so carry on as the last known user.
+          // The server still checks the token on every request.
+          setUser(getSavedUser());
+        }
       } finally {
         setIsLoading(false);
       }

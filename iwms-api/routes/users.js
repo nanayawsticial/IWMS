@@ -1,5 +1,6 @@
 const bcrypt = require('bcryptjs');
 const prisma = require('../lib/prisma');
+const { ROLES, canManageRole, toSafeUser } = require('../lib/users');
 
 function normalizeEmployeeCode(value) {
   return typeof value === 'string' ? value.trim() : '';
@@ -18,8 +19,7 @@ async function usersRoutes(fastify) {
         orderBy: { name: 'asc' },
       });
       return reply.send(users.map(u => {
-        const { passwordHash, ...safe } = u;
-        return { ...safe, department: u.department?.name || '' };
+        return { ...toSafeUser(u), department: u.department?.name || '' };
       }));
     }
 
@@ -57,8 +57,7 @@ async function usersRoutes(fastify) {
     });
 
     return reply.send(users.map(u => {
-      const { passwordHash, ...safe } = u;
-      return { ...safe, department: u.department?.name || '' };
+      return { ...toSafeUser(u), department: u.department?.name || '' };
     }));
   });
 
@@ -78,8 +77,7 @@ async function usersRoutes(fastify) {
     // Allow if requesting user is Management
     const isManagement = ['super_admin', 'admin', 'hr_manager'].includes(role);
     if (isManagement) {
-      const { passwordHash, ...safe } = targetUser;
-      return reply.send({ ...safe, department: targetUser.department?.name || '' });
+      return reply.send({ ...toSafeUser(targetUser), department: targetUser.department?.name || '' });
     }
 
     // Fetch requesting user's department
@@ -111,8 +109,7 @@ async function usersRoutes(fastify) {
       return reply.code(403).send({ error: 'Access denied to this user profile' });
     }
 
-    const { passwordHash, ...safe } = targetUser;
-    return reply.send({ ...safe, department: targetUser.department?.name || '' });
+    return reply.send({ ...toSafeUser(targetUser), department: targetUser.department?.name || '' });
   });
 
   // POST /api/users
@@ -127,6 +124,12 @@ async function usersRoutes(fastify) {
 
     if (!name || !email || !password) {
       return reply.code(400).send({ error: 'name, email and password are required' });
+    }
+
+    const newRole = roleName || 'employee';
+    if (!ROLES.includes(newRole)) return reply.code(400).send({ error: 'Invalid role' });
+    if (!canManageRole(role, newRole)) {
+      return reply.code(403).send({ error: 'You cannot assign a role above your own' });
     }
 
     const existing = await prisma.user.findFirst({ where: { email, organizationId } });
@@ -149,7 +152,7 @@ async function usersRoutes(fastify) {
         name,
         email: email.toLowerCase().trim(),
         passwordHash,
-        role: roleName || 'employee',
+        role: newRole,
         position: position || '',
         phone: phone || '',
         avatar,
@@ -162,8 +165,7 @@ async function usersRoutes(fastify) {
       include: { department: true },
     });
 
-    const { passwordHash: _, ...safe } = user;
-    return reply.code(201).send({ ...safe, department: user.department?.name || '' });
+    return reply.code(201).send({ ...toSafeUser(user), department: user.department?.name || '' });
   });
 
   // PATCH /api/users/:id
@@ -182,19 +184,31 @@ async function usersRoutes(fastify) {
     if (!existingUser) {
       return reply.code(404).send({ error: 'User not found' });
     }
+    if (sub !== id && !canManageRole(role, existingUser.role)) {
+      return reply.code(403).send({ error: 'You cannot edit an account with a higher role than yours' });
+    }
 
     const { name, position, phone, status, roleName, departmentName, password, employeeCode } = request.body || {};
     const normalizedEmployeeCode = normalizeEmployeeCode(employeeCode);
 
-    const dept = departmentName
+    if (roleName && canEdit) {
+      if (!ROLES.includes(roleName)) return reply.code(400).send({ error: 'Invalid role' });
+      if (!canManageRole(role, roleName)) {
+        return reply.code(403).send({ error: 'You cannot assign a role above your own' });
+      }
+    }
+
+    // Position, department and card UID decide what someone can access or clock in as,
+    // so like role and status they are ignored on a self-service update.
+    const dept = canEdit && departmentName
       ? await prisma.department.findFirst({ where: { name: departmentName, organizationId } })
       : undefined;
 
     const updateData = {};
     if (name) updateData.name = name;
-    if (position !== undefined) updateData.position = position;
+    if (position !== undefined && canEdit) updateData.position = position;
     if (phone !== undefined) updateData.phone = phone;
-    if (employeeCode !== undefined) {
+    if (employeeCode !== undefined && canEdit) {
       if (normalizedEmployeeCode) {
         const existingCode = await prisma.user.findFirst({
           where: { employeeCode: normalizedEmployeeCode, NOT: { id }, organizationId },
@@ -215,8 +229,7 @@ async function usersRoutes(fastify) {
         include: { department: true },
       });
 
-      const { passwordHash, ...safe } = user;
-      return reply.send({ ...safe, department: user.department?.name || '' });
+      return reply.send({ ...toSafeUser(user), department: user.department?.name || '' });
     } catch (err) {
       if (err.code === 'P2025') {
         return reply.code(404).send({ error: 'User not found' });
@@ -238,6 +251,9 @@ async function usersRoutes(fastify) {
       });
       if (!existingUser) {
         return reply.code(404).send({ error: 'User not found' });
+      }
+      if (!canManageRole(role, existingUser.role)) {
+        return reply.code(403).send({ error: 'You cannot deactivate an account with a higher role than yours' });
       }
 
       await prisma.user.update({

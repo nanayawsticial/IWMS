@@ -45,6 +45,7 @@ async function managementRoutes(fastify) {
 
     const presentCount = attendanceRecords.filter(r => r.status === 'present').length;
     const lateCount = attendanceRecords.filter(r => r.status === 'late').length;
+    const presentTodayCount = attendanceRecords.filter(r => r.date === todayStr && ['present', 'late'].includes(r.status)).length;
     const absentCount = attendanceRecords.filter(r => r.status === 'absent').length;
     const totalAttendanceRecs = presentCount + lateCount + absentCount;
     const attendanceRate = totalAttendanceRecs > 0 ? (presentCount + lateCount) / totalAttendanceRecs : 0;
@@ -231,6 +232,7 @@ async function managementRoutes(fastify) {
       },
       attendance: {
         rate: attendanceRate,
+        presentToday: presentTodayCount, // includes late arrivals; the other figures cover the month
         present: presentCount,
         late: lateCount,
         absent: absentCount,

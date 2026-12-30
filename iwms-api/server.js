@@ -19,6 +19,7 @@ const { Server: SocketIO } = require('socket.io');
 const { startCronJobs } = require('./lib/cron');
 const { initMailer }    = require('./lib/mailer');
 const { getSecret }     = require('./lib/runtime');
+const { isAccessToken } = require('./lib/tokens');
 
 // Global in-memory map for device pairing codes
 global.pairingCodes = new Map();
@@ -65,10 +66,18 @@ app.register(cors, {
 
 app.register(jwt, {
   secret: getSecret('JWT_SECRET', 'fallback-secret'),
+  // Applies to every request.jwtVerify(): refresh and MFA tokens are not access tokens
+  trusted: (request, payload) => isAccessToken(payload),
 });
 
+// Signed-in people are counted one by one. Counting by address would make everyone
+// behind the same office network or hosting proxy share a single allowance.
+// This runs after a route's `authenticate`, so request.user is already verified.
+// Sign-in, sign-up, refresh and device requests are still counted by address.
 app.register(require('@fastify/rate-limit'), {
-  max: 100,
+  keyGenerator: (request) =>
+    isAccessToken(request.user) ? `user:${request.user.sub}` : `ip:${request.ip}`,
+  max: (request, key) => (key.startsWith('user:') ? 300 : 100),
   timeWindow: '1 minute',
   errorResponseBuilder: (request, context) => {
     return {
@@ -158,6 +167,7 @@ async function start() {
     if (!token) return next(new Error('No token'));
     try {
       const decoded = app.jwt.verify(token);
+      if (!isAccessToken(decoded)) return next(new Error('Invalid token'));
       socket.data.user = decoded;
       next();
     } catch {
@@ -170,22 +180,19 @@ async function start() {
     console.log(`🔌 Socket connected: ${userName} (${socket.id})`);
 
     // Join user to their own room for private events
-    if (socket.data.user?.sub) {
-      socket.join(`user:${socket.data.user.sub}`);
-    }
+    socket.join(`user:${socket.data.user.sub}`);
 
     // Join user to their organization room for multi-tenant scoped events
-    if (socket.data.user?.organizationId) {
-      socket.join(`org:${socket.data.user.organizationId}`);
-    }
+    const orgRoom = `org:${socket.data.user.organizationId}`;
+    socket.join(orgRoom);
 
     socket.on('disconnect', () => {
       console.log(`🔌 Socket disconnected: ${userName}`);
     });
 
-    // Broadcast dragging status to other clients
+    // Broadcast dragging status to other clients in the same organization
     socket.on('task:dragStart', (data) => {
-      socket.broadcast.emit('task:dragged', {
+      socket.to(orgRoom).emit('task:dragged', {
         ...data,
         userName: socket.data.user?.name || userName.split('@')[0],
         isDragging: true,
@@ -193,7 +200,7 @@ async function start() {
     });
 
     socket.on('task:dragEnd', (data) => {
-      socket.broadcast.emit('task:dragged', {
+      socket.to(orgRoom).emit('task:dragged', {
         ...data,
         userName: socket.data.user?.name || userName.split('@')[0],
         isDragging: false,

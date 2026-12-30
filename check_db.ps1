@@ -1,5 +1,6 @@
 # Login
-$loginBody = @{ email = "owner@company.com"; password = "Micah123" } | ConvertTo-Json
+if (-not $env:IWMS_TEST_PASSWORD) { throw "Set `$env:IWMS_TEST_PASSWORD to the password of owner@company.com" }
+$loginBody = @{ email = "owner@company.com"; password = $env:IWMS_TEST_PASSWORD } | ConvertTo-Json
 $loginRes = Invoke-RestMethod -Uri "http://localhost:3001/api/auth/login" -Method POST -ContentType "application/json" -Body $loginBody
 $token = $loginRes.accessToken
 Write-Host "Token: $($token.Substring(0,30))..."

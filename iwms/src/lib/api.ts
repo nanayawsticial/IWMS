@@ -22,6 +22,15 @@ export function clearTokens() {
   localStorage.removeItem('iwms_user');
 }
 
+/**
+ * True only when the server actually refused the session. Being rate limited, a
+ * server error or a dropped connection says nothing about whether it is still valid.
+ */
+export function isSessionRejected(error: unknown): boolean {
+  const status = axios.isAxiosError(error) ? error.response?.status : undefined;
+  return status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
 // ── Request interceptor: attach JWT ───────────────────────────
 api.interceptors.request.use((config) => {
   const token = getAccessToken();
@@ -75,8 +84,10 @@ api.interceptors.response.use(
         return api(originalRequest);
       } catch (refreshError) {
         processQueue(refreshError, null);
-        clearTokens();
-        window.location.href = '/login';
+        if (isSessionRejected(refreshError)) {
+          clearTokens();
+          window.location.href = '/login';
+        }
         return Promise.reject(refreshError);
       } finally {
         isRefreshing = false;
